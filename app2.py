@@ -144,6 +144,37 @@ def _get_fold_items(data):
     ]
 
 
+def _fit_one_line_paragraph(text, font_name, base_size, max_chars_for_base, min_size=5.8, align=0, bold=False):
+    """長文時に文字数を判定して段階的に縮小し、1行収まりを維持するParagraphを生成"""
+    s = _safe_str(text)
+    char_len = len(s)
+    if char_len <= max_chars_for_base:
+        font_size = base_size
+    else:
+        ratio = max_chars_for_base / max(char_len, 1)
+        font_size = max(min_size, round(base_size * ratio, 2))
+    leading = round(font_size + 1.5, 2)
+    style = ParagraphStyle(
+        name=f"Fit_{font_name}_{font_size}_{align}_{int(bold)}",
+        fontName=font_name,
+        fontSize=font_size,
+        leading=leading,
+        alignment=align,
+    )
+    content = f"<b>{s}</b>" if bold and font_name != BOLD_FONT else s
+    return Paragraph(content, style)
+
+
+def _pdf_space_mm(mm_width, font_name, font_size):
+    """指定mm幅相当の空白（HTMLノーブレークスペース）を生成"""
+    pt_width = mm_width * mm
+    nbsp_w = pdfmetrics.stringWidth("\u00a0", font_name, font_size)
+    if nbsp_w <= 0:
+        return "&nbsp;" * 10
+    count = max(1, int(round(pt_width / nbsp_w)))
+    return "&nbsp;" * count
+
+
 # ==========================================
 # Excelスタイル定義 (openpyxl)
 # ==========================================
@@ -630,7 +661,7 @@ def generate_progress_card_excel(data):
 
 
 # ==========================================
-# 1-B. 製本進行カード PDF生成 (全2頁構成)
+# 1-B. 製本進行カード PDF生成 (全2頁構成・1頁目ブロック1〜3高さ/文字サイズ/1行維持A案反映)
 # ==========================================
 def generate_progress_card_pdf(data):
     pdf_path = "temp_progress_card.pdf"
@@ -652,19 +683,24 @@ def generate_progress_card_pdf(data):
     footer_right_style = ParagraphStyle('FooterRight', fontName=DEFAULT_FONT, fontSize=7.5, leading=9.0, alignment=2)
     chk_style = ParagraphStyle('ChkItem', fontName=DEFAULT_FONT, fontSize=7.2, leading=8.8)
 
+    # ブロック2〜3用（+1ptベース：8.5pt / 8.0pt）
+    b2_label_style = ParagraphStyle('B2Label85', fontName=BOLD_FONT, fontSize=8.5, leading=10.0)
+    b3_label_style = ParagraphStyle('B3Label80', fontName=BOLD_FONT, fontSize=8.0, leading=9.5, alignment=1)
+
     story = []
 
     # --- 1頁目 ---
+    # ブロック1（ヘッダー）：高さ 10.0mm
     header_data = [
         [
-            Paragraph(f"<b>納期:</b> {_safe_str(data.get('field-52'))}", normal_style),
-            Paragraph(f"<b>見本:</b> {_safe_str(data.get('field-54'))}", normal_style),
-            Paragraph(f"<b>配本:</b> {_safe_str(data.get('field-56'))}", normal_style),
-            Paragraph(_get_progress_card_title(data), title_style),
-            Paragraph(f"<b>受注番号:</b> {_safe_str(data.get('field-2'))}", bold_style),
+            _fit_one_line_paragraph(f"納期: {_safe_str(data.get('field-52'))}", BOLD_FONT, 7.5, 16, min_size=6.0, align=0),
+            _fit_one_line_paragraph(f"見本: {_safe_str(data.get('field-54'))}", BOLD_FONT, 7.5, 12, min_size=6.0, align=0),
+            _fit_one_line_paragraph(f"配本: {_safe_str(data.get('field-56'))}", BOLD_FONT, 7.5, 12, min_size=6.0, align=0),
+            _fit_one_line_paragraph(_get_progress_card_title(data), BOLD_FONT, 14.0, 18, min_size=10.0, align=1),
+            _fit_one_line_paragraph(f"受注番号: {_safe_str(data.get('field-2'))}", BOLD_FONT, 7.5, 16, min_size=6.0, align=0),
         ]
     ]
-    header_table = Table(header_data, colWidths=[34*mm, 26*mm, 26*mm, 72*mm, 36*mm], rowHeights=[8.5*mm])
+    header_table = Table(header_data, colWidths=[34*mm, 26*mm, 26*mm, 72*mm, 36*mm], rowHeights=[10.0*mm])
     header_table.setStyle(TableStyle([
         ('VALIGN', (0,0), (-1,-1), 'MIDDLE'),
         ('BOX', (0,0), (-1,-1), 1, colors.black),
@@ -675,28 +711,31 @@ def generate_progress_card_pdf(data):
     story.append(header_table)
     story.append(Spacer(1, 0.8 * mm))
 
-    # 2列目=100mm、4列目=50mm（合計194mm）、書名は太字
+    # ブロック2（基本情報）：高さ 6.5mm × 3行、文字サイズ 8.5pt（長文時自動縮小で1行維持）
     info_top_data = [
         [
-            Paragraph("書名", bold_style),
-            Paragraph(f"<b>{_safe_str(data.get('field-13'))}</b>", bold_style),
-            Paragraph("出版社", bold_style),
-            Paragraph(_safe_str(data.get('field-8')), normal_style),
+            Paragraph("書名", b2_label_style),
+            _fit_one_line_paragraph(_safe_str(data.get('field-13')), BOLD_FONT, 8.5, 36, min_size=6.2, align=0, bold=True),
+            Paragraph("出版社", b2_label_style),
+            _fit_one_line_paragraph(_safe_str(data.get('field-8')), DEFAULT_FONT, 8.5, 18, min_size=6.2, align=0),
         ],
         [
-            Paragraph("ISBN", bold_style),
-            Paragraph(_safe_str(data.get('field-93')), normal_style),
-            Paragraph("印刷所", bold_style),
-            Paragraph(_safe_str(data.get('field-14')), normal_style),
+            Paragraph("ISBN", b2_label_style),
+            _fit_one_line_paragraph(_safe_str(data.get('field-93')), DEFAULT_FONT, 8.5, 36, min_size=6.2, align=0),
+            Paragraph("印刷所", b2_label_style),
+            _fit_one_line_paragraph(_safe_str(data.get('field-14')), DEFAULT_FONT, 8.5, 18, min_size=6.2, align=0),
         ],
         [
-            Paragraph("種別/刷数", bold_style),
-            Paragraph(f"{_safe_str(data.get('field-19'))} / {_safe_str(data.get('field-28'))}刷 (回:{_safe_str(data.get('field-29'))})", normal_style),
-            Paragraph("定価", bold_style),
-            Paragraph(f"¥{_safe_str(data.get('field-20'))}", normal_style),
+            Paragraph("種別/刷数", b2_label_style),
+            _fit_one_line_paragraph(
+                f"{_safe_str(data.get('field-19'))} / {_safe_str(data.get('field-28'))}刷 (回:{_safe_str(data.get('field-29'))})",
+                DEFAULT_FONT, 8.5, 36, min_size=6.2, align=0
+            ),
+            Paragraph("定価", b2_label_style),
+            _fit_one_line_paragraph(f"¥{_safe_str(data.get('field-20'))}", DEFAULT_FONT, 8.5, 18, min_size=6.2, align=0),
         ],
     ]
-    info_top_table = Table(info_top_data, colWidths=[22*mm, 100*mm, 22*mm, 50*mm], rowHeights=[5.5*mm] * 3)
+    info_top_table = Table(info_top_data, colWidths=[22*mm, 100*mm, 22*mm, 50*mm], rowHeights=[6.5*mm] * 3)
     info_top_table.setStyle(TableStyle([
         ('GRID', (0,0), (-1,-1), 0.5, colors.black),
         ('BACKGROUND', (0,0), (0,-1), colors.whitesmoke),
@@ -707,24 +746,24 @@ def generate_progress_card_pdf(data):
     story.append(info_top_table)
     story.append(Spacer(1, 0.7 * mm))
 
-    # 台割行（総頁数 + 32P/16P/8P/4P/2P セル分割等間隔 + 合計台数）
+    # ブロック3（台割行）：高さ 6.5mm、文字サイズ 8.0pt（長文時自動縮小で1行維持）
     fold_items = _get_fold_items(data)
     fold_row_data = [
         [
-            Paragraph("総頁数", bold_center_style),
-            Paragraph(_safe_str(data.get('field-82')), bold_center_style),
-            Paragraph(fold_items[0], bold_center_style),
-            Paragraph(fold_items[1], bold_center_style),
-            Paragraph(fold_items[2], bold_center_style),
-            Paragraph(fold_items[3], bold_center_style),
-            Paragraph(fold_items[4], bold_center_style),
-            Paragraph(f"合計台数: {_safe_str(data.get('field-35'))}", bold_center_style),
+            Paragraph("総頁数", b3_label_style),
+            _fit_one_line_paragraph(_safe_str(data.get('field-82')), BOLD_FONT, 8.0, 6, min_size=6.0, align=1, bold=True),
+            _fit_one_line_paragraph(fold_items[0], BOLD_FONT, 8.0, 8, min_size=5.8, align=1, bold=True),
+            _fit_one_line_paragraph(fold_items[1], BOLD_FONT, 8.0, 8, min_size=5.8, align=1, bold=True),
+            _fit_one_line_paragraph(fold_items[2], BOLD_FONT, 8.0, 8, min_size=5.8, align=1, bold=True),
+            _fit_one_line_paragraph(fold_items[3], BOLD_FONT, 8.0, 8, min_size=5.8, align=1, bold=True),
+            _fit_one_line_paragraph(fold_items[4], BOLD_FONT, 8.0, 8, min_size=5.8, align=1, bold=True),
+            _fit_one_line_paragraph(f"合計台数: {_safe_str(data.get('field-35'))}", BOLD_FONT, 8.0, 14, min_size=5.8, align=1, bold=True),
         ]
     ]
     fold_row_table = Table(
         fold_row_data,
         colWidths=[18*mm, 14*mm, 24*mm, 24*mm, 24*mm, 24*mm, 24*mm, 42*mm],
-        rowHeights=[5.6 * mm]
+        rowHeights=[6.5 * mm]
     )
     fold_row_table.setStyle(TableStyle([
         ('GRID', (0,0), (-1,-1), 0.5, colors.black),
@@ -735,6 +774,7 @@ def generate_progress_card_pdf(data):
     story.append(fold_row_table)
     story.append(Spacer(1, 0.7 * mm))
 
+    # --- ブロック4: 仕様詳細テーブル（現状維持） ---
     info_bot_data = [
         [
             Paragraph("印刷/製本数", bold_style),
@@ -772,7 +812,7 @@ def generate_progress_card_pdf(data):
     story.append(info_bot_table)
     story.append(Spacer(1, 1.0 * mm))
 
-    # --- 表①（1〜54 数字マス目） ---
+    # --- ブロック5: 表①（1〜54 数字マス目・現状維持） ---
     num_ranges = [range(1, 19), range(19, 37), range(37, 55)]
     t1_rows = []
     t1_heights = []
@@ -799,7 +839,7 @@ def generate_progress_card_pdf(data):
     story.append(num_grid_table)
     story.append(Spacer(1, 1.0 * mm))
 
-    # --- 表②（1P目5か所：「年」の1文字減らした日付スペース・中央寄せ／「見本」下段は担当を上左寄せ・部／□原本を2行右寄せ） ---
+    # --- ブロック6: 表②（現状維持） ---
     memo_labels = ["丁合", "無線", "化粧", "仕上", "見本"]
     t2_rows = []
     t2_heights = []
@@ -864,6 +904,7 @@ def generate_progress_card_pdf(data):
     story.append(handwriting_table)
     story.append(Spacer(1, 1.0 * mm))
 
+    # --- ブロック7: 特記事項 & フッター（現状維持） ---
     p1_note_table = Table(
         [
             [
@@ -1236,6 +1277,16 @@ def generate_menkake_excel(data):
         cell.alignment = ALIGN_CENTER
         cell.border = BORDER_GRID
 
+    # 貼り込み箇所（左25mm空白＋「折〜」＋中央22mm空白＋「折」／太字・1行収まり）
+    # A-E列幅合計 = 3.5 + 6.2 + 8.8 + 4.3 + 3.5 = 26.3
+    pasting_location_text = (
+        "\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000"
+        "折〜"
+        "\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000\u3000"
+        "折"
+    )
+    align_pasting_loc = Alignment(horizontal="left", vertical="center", wrap_text=False)
+
     for i in range(24):
         r = 35 + i
         ws.row_dimensions[r].height = 20.5
@@ -1245,7 +1296,7 @@ def generate_menkake_excel(data):
         ws.merge_cells(start_row=r, start_column=10, end_row=r, end_column=11)
         ws.merge_cells(start_row=r, start_column=12, end_row=r, end_column=16)
 
-        ws.cell(row=r, column=1, value="    折 〜     折")
+        ws.cell(row=r, column=1, value=pasting_location_text)
         ws.cell(row=r, column=6, value="本")
         ws.cell(row=r, column=8, value="本")
         ws.cell(row=r, column=10, value="枚")
@@ -1253,10 +1304,10 @@ def generate_menkake_excel(data):
 
         for c in range(1, 17):
             cell = ws.cell(row=r, column=c)
-            cell.font = FONT_NORMAL
+            cell.font = FONT_BOLD if 1 <= c <= 5 else FONT_NORMAL
             cell.fill = FILL_WHITE
             if 1 <= c <= 5:
-                cell.alignment = ALIGN_CENTER
+                cell.alignment = align_pasting_loc
             elif 6 <= c <= 11:
                 cell.alignment = ALIGN_RIGHT
             else:
@@ -1285,7 +1336,7 @@ def generate_menkake_excel(data):
 
 
 # ==========================================
-# 2-B. 面掛表・貼り込み表 PDF生成（2ページ構成）
+# 2-B. 面掛表・貼り込み表 PDF生成（2ページ構成・貼り込み箇所25mm/22mm空白・太字・1行収まり反映）
 # ==========================================
 def generate_menkake_pdf(data):
     pdf_path = "temp_menkake.pdf"
@@ -1498,12 +1549,22 @@ def generate_menkake_pdf(data):
     ]
     pasting_rows2 = [pasting_headers2]
 
-    nbsp14 = "&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;"
-    pasting_cell_text = f"{nbsp14}折〜{nbsp14}折"
+    # 左25mm空白＋「折〜」＋中央22mm空白＋「折」（太字・1行収まり）
+    pasting_font_size = 6.5
+    pasting_loc_style = ParagraphStyle(
+        'PastingLocBold65',
+        fontName=BOLD_FONT,
+        fontSize=pasting_font_size,
+        leading=8.0,
+        alignment=0,
+    )
+    sp_left_25mm = _pdf_space_mm(25.0, BOLD_FONT, pasting_font_size)
+    sp_mid_22mm = _pdf_space_mm(22.0, BOLD_FONT, pasting_font_size)
+    pasting_cell_text = f"{sp_left_25mm}折〜{sp_mid_22mm}折"
 
     for _ in range(24):
         pasting_rows2.append([
-            Paragraph(pasting_cell_text, center_style),
+            Paragraph(pasting_cell_text, pasting_loc_style),
             Paragraph("本", right_style),
             Paragraph("本", right_style),
             Paragraph("枚", right_style),
@@ -1519,7 +1580,7 @@ def generate_menkake_pdf(data):
         ('GRID', (0, 0), (-1, -1), 0.5, colors.black),
         ('BACKGROUND', (0, 0), (-1, 0), colors.whitesmoke),
         ('VALIGN', (0, 0), (-1, -1), 'MIDDLE'),
-        ('ALIGN', (0, 1), (0, -1), 'CENTER'),
+        ('ALIGN', (0, 1), (0, -1), 'LEFT'),
         ('ALIGN', (1, 1), (3, -1), 'RIGHT'),
         ('PADDING', (0, 0), (-1, -1), 1.5),
     ]))
@@ -1564,7 +1625,7 @@ if input_order_no:
 
         with col_btn1:
             st.markdown("#### 📋 製本進行カード（全2頁）")
-            st.write("表②「部」手入力右寄せ・1P/2P年月日4文字空白・25mm行高・特記事項2cm対応")
+            st.write("表②")
             progress_pdf_bytes = generate_progress_card_pdf(record_data)
             progress_xlsx_bytes = generate_progress_card_excel(record_data)
 
@@ -1588,7 +1649,7 @@ if input_order_no:
 
         with col_btn2:
             st.markdown("#### 📋 面掛表・貼り込み表（全2頁）")
-            st.write("面掛表・表組①(0.8cm)・表組②(1.0cm)・注意事項(1.3cm) ＆ 貼り込み表")
+            st.write("面掛表・表組①")
             menkake_pdf_bytes = generate_menkake_pdf(record_data)
             menkake_xlsx_bytes = generate_menkake_excel(record_data)
 
